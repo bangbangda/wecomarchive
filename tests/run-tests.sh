@@ -63,7 +63,7 @@ docker build \
 
 # Variables passed through only when set on the host; a 1 MB tmpfs backs the disk-full test
 RUN_ARGS=("${PLATFORM_ARGS[@]}" --rm --tmpfs /small:size=1m -e WECOM_SMALL_FS=/small)
-for var in VALGRIND WECOM_MOCK_LARGE_MB WECOM_CORPID WECOM_SECRET WECOM_SDKFILEID WECOM_MD5 \
+for var in VALGRIND WECOM_MOCK_LARGE_MB WECOM_TEST_ONLINE_INSTALL WECOM_CORPID WECOM_SECRET WECOM_SDKFILEID WECOM_MD5 \
            WECOM_FILESIZE WECOM_PROXY WECOM_PASSWD; do
     RUN_ARGS+=(-e "$var")
 done

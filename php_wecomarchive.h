@@ -17,7 +17,7 @@
 extern zend_module_entry wecomarchive_module_entry;
 #define phpext_wecomarchive_ptr &wecomarchive_module_entry
 
-#define PHP_WECOMARCHIVE_VERSION "1.4.0"
+#define PHP_WECOMARCHIVE_VERSION "2.0.0"
 
 #ifdef PHP_WIN32
 # define PHP_WECOMARCHIVE_API __declspec(dllexport)
@@ -31,12 +31,13 @@ extern zend_module_entry wecomarchive_module_entry;
 #include "TSRM.h"
 #endif
 
-#define WECOMARCHIVE_SDK_VERSION "v3_20250205"
-#define WECOMARCHIVE_SDK_X86_URL "https://wwcdn.weixin.qq.com/node/wwcomm/sdk_x86_v3_20250205.tgz"
-#define WECOMARCHIVE_SDK_ARM_URL "https://wwcdn.weixin.qq.com/node/wwcomm/sdk_arm_v3_20250205.tgz"
+#define WECOMARCHIVE_SDK_VERSION "v4_20261022"
+#define WECOMARCHIVE_SDK_X86_URL "https://wwcdn.weixin.qq.com/node/wwcomm/sdk_x86_v4_20261022.113b0111.tgz"
+#define WECOMARCHIVE_SDK_ARM_URL "https://wwcdn.weixin.qq.com/node/wwcomm/sdk_arm_v4_20261022.4ce4e9d4.tgz"
 
 ZEND_BEGIN_MODULE_GLOBALS(wecomarchive)
     char *sdk_lib_path;
+    char *cert_path;
 ZEND_END_MODULE_GLOBALS(wecomarchive)
 
 #ifdef ZTS

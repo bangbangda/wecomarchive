@@ -13,6 +13,9 @@ cd "$(dirname "$0")" || exit 1
 
 rc=0
 
+sh test_install.sh || rc=1
+echo ""
+
 php test.php || rc=1
 echo ""
 

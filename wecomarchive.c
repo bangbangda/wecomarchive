@@ -35,6 +35,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <math.h>
+#include <stdint.h>
 #include <time.h>
 #include <unistd.h>
 #include <sys/stat.h>
@@ -80,15 +81,15 @@ typedef struct Slice_t {
 
 typedef struct MediaData_t {
     char *outindexbuf;
-    int out_len;
+    uint64_t out_len;
     char *data;
-    int data_len;
+    uint64_t data_len;
     int is_finish;
 } MediaData_t;
 
 /* SDK function typedefs */
 typedef WeWorkFinanceSdk_t* (*NewSdk_t)(void);
-typedef int (*Init_t)(WeWorkFinanceSdk_t*, const char*, const char*);
+typedef int (*Init_t)(WeWorkFinanceSdk_t*, const char*, const char*, const char*);
 typedef void (*DestroySdk_t)(WeWorkFinanceSdk_t*);
 typedef int (*GetChatData_t)(WeWorkFinanceSdk_t*, unsigned long long, unsigned int, const char*, const char*, int, Slice_t*);
 typedef int (*DecryptData_t)(const char*, const char*, Slice_t*);
@@ -97,8 +98,12 @@ typedef Slice_t* (*NewSlice_t)(void);
 typedef void (*FreeSlice_t)(Slice_t*);
 typedef MediaData_t* (*NewMediaData_t)(void);
 typedef void (*FreeMediaData_t)(MediaData_t*);
+typedef int (*IsMediaDataFinish_t)(MediaData_t*);
 
 /* SDK function pointers */
+#ifdef ZTS
+static MUTEX_T sdk_load_mutex = NULL;
+#endif
 static void *sdk_handle = NULL;
 static NewSdk_t fn_NewSdk = NULL;
 static Init_t fn_Init = NULL;
@@ -135,41 +140,100 @@ static inline wecomarchive_object *wecomarchive_from_obj(zend_object *obj) {
 /* INI settings */
 PHP_INI_BEGIN()
     STD_PHP_INI_ENTRY("wecomarchive.sdk_lib_path", "/usr/local/lib/libWeWorkFinanceSdk_C.so", PHP_INI_SYSTEM, OnUpdateString, sdk_lib_path, zend_wecomarchive_globals, wecomarchive_globals)
+    STD_PHP_INI_ENTRY("wecomarchive.cert_path", "", PHP_INI_SYSTEM, OnUpdateString, cert_path, zend_wecomarchive_globals, wecomarchive_globals)
 PHP_INI_END()
 
-/* Load SDK library */
-static int load_sdk_library(const char *lib_path) {
+/* Load SDK library and verify v4 ABI compatibility (thread-safe under ZTS) */
+static int load_sdk_library(const char *lib_path, char *err_buf, size_t err_buf_size) {
+    void *handle = NULL;
+    int result = FAILURE;
+
+#ifdef ZTS
+    if (sdk_load_mutex) {
+        tsrm_mutex_lock(sdk_load_mutex);
+    }
+#endif
+
     if (sdk_handle != NULL) {
-        return SUCCESS;
+        result = SUCCESS;
+        goto unlock;
     }
 
-    sdk_handle = dlopen(lib_path, RTLD_LAZY);
-    if (!sdk_handle) {
-        php_error_docref(NULL, E_WARNING, "Failed to load WeCom SDK library: %s", dlerror());
-        return FAILURE;
+    handle = dlopen(lib_path, RTLD_LAZY);
+    if (!handle) {
+        const char *dl_err = dlerror();
+        snprintf(err_buf, err_buf_size, "Failed to load SDK library from '%s': %s",
+            lib_path, dl_err ? dl_err : "unknown error");
+        goto unlock;
     }
 
-    fn_NewSdk = (NewSdk_t)dlsym(sdk_handle, "NewSdk");
-    fn_Init = (Init_t)dlsym(sdk_handle, "Init");
-    fn_DestroySdk = (DestroySdk_t)dlsym(sdk_handle, "DestroySdk");
-    fn_GetChatData = (GetChatData_t)dlsym(sdk_handle, "GetChatData");
-    fn_DecryptData = (DecryptData_t)dlsym(sdk_handle, "DecryptData");
-    fn_GetMediaData = (GetMediaData_t)dlsym(sdk_handle, "GetMediaData");
-    fn_NewSlice = (NewSlice_t)dlsym(sdk_handle, "NewSlice");
-    fn_FreeSlice = (FreeSlice_t)dlsym(sdk_handle, "FreeSlice");
-    fn_NewMediaData = (NewMediaData_t)dlsym(sdk_handle, "NewMediaData");
-    fn_FreeMediaData = (FreeMediaData_t)dlsym(sdk_handle, "FreeMediaData");
+    NewSdk_t local_NewSdk = (NewSdk_t)dlsym(handle, "NewSdk");
+    Init_t local_Init = (Init_t)dlsym(handle, "Init");
+    DestroySdk_t local_DestroySdk = (DestroySdk_t)dlsym(handle, "DestroySdk");
+    GetChatData_t local_GetChatData = (GetChatData_t)dlsym(handle, "GetChatData");
+    DecryptData_t local_DecryptData = (DecryptData_t)dlsym(handle, "DecryptData");
+    GetMediaData_t local_GetMediaData = (GetMediaData_t)dlsym(handle, "GetMediaData");
+    NewSlice_t local_NewSlice = (NewSlice_t)dlsym(handle, "NewSlice");
+    FreeSlice_t local_FreeSlice = (FreeSlice_t)dlsym(handle, "FreeSlice");
+    NewMediaData_t local_NewMediaData = (NewMediaData_t)dlsym(handle, "NewMediaData");
+    FreeMediaData_t local_FreeMediaData = (FreeMediaData_t)dlsym(handle, "FreeMediaData");
+    IsMediaDataFinish_t local_IsMediaDataFinish = (IsMediaDataFinish_t)dlsym(handle, "IsMediaDataFinish");
 
-    if (!fn_NewSdk || !fn_Init || !fn_DestroySdk || !fn_GetChatData ||
-        !fn_DecryptData || !fn_GetMediaData || !fn_NewSlice || !fn_FreeSlice ||
-        !fn_NewMediaData || !fn_FreeMediaData) {
-        php_error_docref(NULL, E_WARNING, "Failed to load SDK functions: %s", dlerror());
-        dlclose(sdk_handle);
-        sdk_handle = NULL;
-        return FAILURE;
+    if (!local_NewSdk || !local_Init || !local_DestroySdk || !local_GetChatData ||
+        !local_DecryptData || !local_GetMediaData || !local_NewSlice || !local_FreeSlice ||
+        !local_NewMediaData || !local_FreeMediaData || !local_IsMediaDataFinish) {
+        const char *dl_err = dlerror();
+        snprintf(err_buf, err_buf_size, "Failed to load required SDK functions from '%s': %s",
+            lib_path, dl_err ? dl_err : "missing symbol");
+        goto unlock;
     }
 
-    return SUCCESS;
+    /* Verify v4 MediaData_t ABI layout before publishing globals or calling Init():
+       SDK v4 widened out_len/data_len from int to uint64_t, moving is_finish from offset 28 (v3)
+       to offset 32 (v4) on 64-bit Linux. Probing IsMediaDataFinish() on a zero-initialized v4
+       MediaData_t reliably rejects an older v3 .so (which reads offset 28 == 0). */
+    MediaData_t abi_probe_zero;
+    MediaData_t abi_probe_one;
+    memset(&abi_probe_zero, 0, sizeof(abi_probe_zero));
+    memset(&abi_probe_one, 0, sizeof(abi_probe_one));
+    abi_probe_one.is_finish = 1;
+    if (local_IsMediaDataFinish(&abi_probe_zero) != 0 || local_IsMediaDataFinish(&abi_probe_one) != 1) {
+        snprintf(err_buf, err_buf_size,
+            "Incompatible WeCom SDK library at '%s': detected outdated v3 MediaData_t ABI "
+            "(wecomarchive %s requires SDK %s; please re-run scripts/download-sdk.sh)",
+            lib_path, PHP_WECOMARCHIVE_VERSION, WECOMARCHIVE_SDK_VERSION);
+        goto unlock;
+    }
+
+    /* Publish function pointers and handle only after all lookups and ABI checks succeed */
+    fn_NewSdk = local_NewSdk;
+    fn_Init = local_Init;
+    fn_DestroySdk = local_DestroySdk;
+    fn_GetChatData = local_GetChatData;
+    fn_DecryptData = local_DecryptData;
+    fn_GetMediaData = local_GetMediaData;
+    fn_NewSlice = local_NewSlice;
+    fn_FreeSlice = local_FreeSlice;
+    fn_NewMediaData = local_NewMediaData;
+    fn_FreeMediaData = local_FreeMediaData;
+    sdk_handle = handle;
+    handle = NULL;
+    result = SUCCESS;
+
+unlock:
+    if (handle) {
+        dlclose(handle);
+    }
+#ifdef ZTS
+    if (sdk_load_mutex) {
+        tsrm_mutex_unlock(sdk_load_mutex);
+    }
+#endif
+    /* Emit warning outside the mutex so user error handlers cannot deadlock on re-entry */
+    if (result == FAILURE) {
+        php_error_docref(NULL, E_WARNING, "%s", err_buf);
+    }
+    return result;
 }
 
 /* RSA decrypt encrypt_random_key */
@@ -328,12 +392,50 @@ static void wecomarchive_object_free(zend_object *object) {
     zend_object_std_dtor(&intern->std);
 }
 
+/* SDK v4's bundled libcurl defaults to RHEL's /etc/pki/tls/certs/ca-bundle.crt when
+   cert_path is "". If that file exists, pass "" so the SDK uses its built-in default;
+   otherwise locate the system CA bundle on Debian/Ubuntu/Alpine/SUSE so leaving cert_path
+   empty works out of the box across Linux distributions. Always returns a non-NULL string. */
+static const char *resolve_system_cert_path(void) {
+    static const char *const candidates[] = {
+        "/etc/ssl/certs/ca-certificates.crt",                /* Debian / Ubuntu / Alpine / Gentoo */
+        "/etc/ssl/ca-bundle.pem",                            /* openSUSE / SLES */
+        "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", /* RHEL / Fedora / CentOS alt */
+        "/etc/ssl/cert.pem",                                 /* Alpine / fallback */
+    };
+    if (access("/etc/pki/tls/certs/ca-bundle.crt", R_OK) == 0) {
+        return "";
+    }
+    for (size_t i = 0; i < sizeof(candidates) / sizeof(candidates[0]); i++) {
+        if (access(candidates[i], R_OK) == 0) {
+            return candidates[i];
+        }
+    }
+    return "";
+}
+
+/* Look up an option in an options array. A value held by reference (['timeout' => &$t]) is
+   read through the reference, and null counts as not given. Returns NULL if not given. */
+static zval *find_option(HashTable *options_ht, const char *name, size_t name_len) {
+    zval *value = zend_hash_str_find(options_ht, name, name_len);
+    if (value) {
+        ZVAL_DEREF(value);
+        if (Z_TYPE_P(value) == IS_NULL) {
+            return NULL;
+        }
+    }
+    return value;
+}
+
+#define FIND_OPTION(ht, name) find_option((ht), (name), sizeof(name) - 1)
+
 /* {{{ proto void WeComArchive::__construct(array $options)
    Create a new WeComArchive instance */
 PHP_METHOD(WeComArchive, __construct)
 {
     zval *options;
     zend_string *corpid = NULL, *secret = NULL, *lib_path = NULL;
+    const char *init_cert_path = "";
     zval *private_key_zv = NULL, *private_keys_zv = NULL;
     HashTable *options_ht;
     zval *tmp;
@@ -382,6 +484,33 @@ PHP_METHOD(WeComArchive, __construct)
     tmp = zend_hash_str_find(options_ht, "lib_path", sizeof("lib_path") - 1);
     if (tmp && Z_TYPE_P(tmp) == IS_STRING) {
         lib_path = Z_STR_P(tmp);
+    }
+
+    /* Optional cert_path (SDK v4 Init 4th argument; empty string uses system certificates).
+       Constructor option overrides wecomarchive.cert_path INI; null counts as unset.
+       SDK v4 Init() constructs std::string(cert_path) without a NULL check, so always pass "". */
+    if (WECOMARCHIVE_G(cert_path) && WECOMARCHIVE_G(cert_path)[0] != '\0') {
+        init_cert_path = WECOMARCHIVE_G(cert_path);
+    }
+    tmp = FIND_OPTION(options_ht, "cert_path");
+    if (tmp) {
+        if (Z_TYPE_P(tmp) != IS_STRING) {
+            zend_throw_exception(zend_ce_exception, "Option 'cert_path' must be a string", WECOM_ERR_PARAM);
+            RETURN_THROWS();
+        }
+        if (strlen(Z_STRVAL_P(tmp)) != Z_STRLEN_P(tmp)) {
+            zend_throw_exception(zend_ce_exception, "Option 'cert_path' must not contain null bytes", WECOM_ERR_PARAM);
+            RETURN_THROWS();
+        }
+        if (Z_STRLEN_P(tmp) > 0 && php_check_open_basedir_ex(Z_STRVAL_P(tmp), 0) != 0) {
+            zend_throw_exception_ex(zend_ce_exception, WECOM_ERR_PATH,
+                "Certificate path '%s' is not within the allowed path(s) of open_basedir", Z_STRVAL_P(tmp));
+            RETURN_THROWS();
+        }
+        init_cert_path = Z_STRVAL_P(tmp);
+    }
+    if (init_cert_path[0] == '\0') {
+        init_cert_path = resolve_system_cert_path();
     }
 
     /* Pre-load private_key (BC) */
@@ -449,10 +578,11 @@ PHP_METHOD(WeComArchive, __construct)
 
     /* Load SDK library */
     const char *sdk_path = lib_path ? ZSTR_VAL(lib_path) : WECOMARCHIVE_G(sdk_lib_path);
-    if (load_sdk_library(sdk_path) == FAILURE) {
+    char sdk_err[512];
+    if (load_sdk_library(sdk_path, sdk_err, sizeof(sdk_err)) == FAILURE) {
         if (loaded_default_key) zend_string_release(loaded_default_key);
         if (loaded_private_keys) { zend_hash_destroy(loaded_private_keys); efree(loaded_private_keys); }
-        zend_throw_exception_ex(zend_ce_exception, 0, "Failed to load SDK library from: %s", sdk_path);
+        zend_throw_exception(zend_ce_exception, sdk_err, WECOM_ERR_SYSTEM);
         RETURN_THROWS();
     }
 
@@ -468,7 +598,7 @@ PHP_METHOD(WeComArchive, __construct)
     }
 
     /* Initialize SDK */
-    int ret = fn_Init(intern->sdk, ZSTR_VAL(corpid), ZSTR_VAL(secret));
+    int ret = fn_Init(intern->sdk, ZSTR_VAL(corpid), ZSTR_VAL(secret), init_cert_path);
     if (ret != 0) {
         fn_DestroySdk(intern->sdk);
         intern->sdk = NULL;
@@ -483,21 +613,6 @@ PHP_METHOD(WeComArchive, __construct)
     intern->private_keys = loaded_private_keys;
 }
 /* }}} */
-
-/* Look up an option in an options array. A value held by reference (['timeout' => &$t]) is
-   read through the reference, and null counts as not given. Returns NULL if not given. */
-static zval *find_option(HashTable *options_ht, const char *name, size_t name_len) {
-    zval *value = zend_hash_str_find(options_ht, name, name_len);
-    if (value) {
-        ZVAL_DEREF(value);
-        if (Z_TYPE_P(value) == IS_NULL) {
-            return NULL;
-        }
-    }
-    return value;
-}
-
-#define FIND_OPTION(ht, name) find_option((ht), (name), sizeof(name) - 1)
 
 /* Read a timeout option given in seconds as an int, float or numeric string: anything else,
    and values that are not positive, are rejected rather than silently replaced by the
@@ -1382,7 +1497,7 @@ PHP_METHOD(WeComArchive, saveMediaData)
 }
 /* }}} */
 
-/* If indexbuf has the form the SDK (v3_20250205) produces, "Range:bytes=<start>-<end>", set
+/* If indexbuf has the form the SDK (v4_20261022) produces, "Range:bytes=<start>-<end>", set
    *start to the byte offset it continues from and return true. Any other token is treated as
    opaque. */
 static bool media_indexbuf_offset(const char *indexbuf, zend_long *start) {
@@ -1742,6 +1857,13 @@ static const zend_function_entry wecomarchive_methods[] = {
 /* {{{ PHP_MINIT_FUNCTION */
 PHP_MINIT_FUNCTION(wecomarchive)
 {
+#ifdef ZTS
+    sdk_load_mutex = tsrm_mutex_alloc();
+    if (!sdk_load_mutex) {
+        return FAILURE;
+    }
+#endif
+
     REGISTER_INI_ENTRIES();
 
     /* Register WeComArchive class */
@@ -1785,10 +1907,32 @@ PHP_MSHUTDOWN_FUNCTION(wecomarchive)
 {
     UNREGISTER_INI_ENTRIES();
 
+#ifdef ZTS
+    if (sdk_load_mutex) {
+        tsrm_mutex_lock(sdk_load_mutex);
+    }
+#endif
     if (sdk_handle) {
         dlclose(sdk_handle);
         sdk_handle = NULL;
     }
+    fn_NewSdk = NULL;
+    fn_Init = NULL;
+    fn_DestroySdk = NULL;
+    fn_GetChatData = NULL;
+    fn_DecryptData = NULL;
+    fn_GetMediaData = NULL;
+    fn_NewSlice = NULL;
+    fn_FreeSlice = NULL;
+    fn_NewMediaData = NULL;
+    fn_FreeMediaData = NULL;
+#ifdef ZTS
+    if (sdk_load_mutex) {
+        tsrm_mutex_unlock(sdk_load_mutex);
+        tsrm_mutex_free(sdk_load_mutex);
+        sdk_load_mutex = NULL;
+    }
+#endif
 
     return SUCCESS;
 }
@@ -1797,11 +1941,14 @@ PHP_MSHUTDOWN_FUNCTION(wecomarchive)
 /* {{{ PHP_MINFO_FUNCTION */
 PHP_MINFO_FUNCTION(wecomarchive)
 {
+    const char *cert_path = WECOMARCHIVE_G(cert_path);
+
     php_info_print_table_start();
     php_info_print_table_header(2, "wecomarchive support", "enabled");
     php_info_print_table_row(2, "Version", PHP_WECOMARCHIVE_VERSION);
     php_info_print_table_row(2, "SDK Version", WECOMARCHIVE_SDK_VERSION);
     php_info_print_table_row(2, "SDK Library Path", WECOMARCHIVE_G(sdk_lib_path));
+    php_info_print_table_row(2, "Cert Path", (cert_path && cert_path[0] != '\0') ? cert_path : "(system default)");
     php_info_print_table_end();
 
     DISPLAY_INI_ENTRIES();
@@ -1815,6 +1962,7 @@ static PHP_GINIT_FUNCTION(wecomarchive)
     ZEND_TSRMLS_CACHE_UPDATE();
 #endif
     wecomarchive_globals->sdk_lib_path = NULL;
+    wecomarchive_globals->cert_path = NULL;
 }
 /* }}} */
 

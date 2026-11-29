@@ -13,15 +13,17 @@
  * gettoken response there: discard it.
  */
 #include <dlfcn.h>
+#include <inttypes.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
 typedef struct WeWorkFinanceSdk_t WeWorkFinanceSdk_t;
-typedef struct { char *outindexbuf; int out_len; char *data; int data_len; int is_finish; } MediaData_t;
+typedef struct { char *outindexbuf; uint64_t out_len; char *data; uint64_t data_len; int is_finish; } MediaData_t;
 typedef WeWorkFinanceSdk_t* (*NewSdk_t)(void);
-typedef int (*Init_t)(WeWorkFinanceSdk_t*, const char*, const char*);
+typedef int (*Init_t)(WeWorkFinanceSdk_t*, const char*, const char*, const char*);
 typedef void (*DestroySdk_t)(WeWorkFinanceSdk_t*);
 typedef int (*GetMediaData_t)(WeWorkFinanceSdk_t*, const char*, const char*, const char*, const char*, int, MediaData_t*);
 typedef MediaData_t* (*NewMediaData_t)(void);
@@ -50,8 +52,9 @@ int main(int argc, char **argv) {
     NewSdk_t NewSdk = dlsym(h, "NewSdk"); Init_t Init = dlsym(h, "Init"); DestroySdk_t DestroySdk = dlsym(h, "DestroySdk");
     GetMediaData_t GetMediaData = dlsym(h, "GetMediaData"); NewMediaData_t NewMediaData = dlsym(h, "NewMediaData");
     FreeMediaData_t FreeMediaData = dlsym(h, "FreeMediaData");
+    const char *cert_path = getenv("WECOM_CERT_PATH") ? getenv("WECOM_CERT_PATH") : "";
     WeWorkFinanceSdk_t *sdk = NewSdk();
-    int ret = Init(sdk, corpid, secret);
+    int ret = Init(sdk, corpid, secret, cert_path);
     if (ret != 0) { fprintf(stderr, "{\"init_error\":%d}\n", ret); return 1; }
 
     const char *mode = argv[1], *fileid = argv[2];
@@ -70,8 +73,8 @@ int main(int argc, char **argv) {
         json_str(cur, (int)strlen(cur));
         fprintf(stderr, ",\"ret\":%d,\"seconds\":%.3f", ret, dt);
         if (ret == 0) {
-            fprintf(stderr, ",\"data_len\":%d,\"is_finish\":%d,\"out_len\":%d,\"outindexbuf\":", m->data_len, m->is_finish, m->out_len);
-            if (m->outindexbuf) json_str(m->outindexbuf, m->out_len > 0 ? m->out_len : (int)strlen(m->outindexbuf)); else fprintf(stderr, "null");
+            fprintf(stderr, ",\"data_len\":%" PRIu64 ",\"is_finish\":%d,\"out_len\":%" PRIu64 ",\"outindexbuf\":", m->data_len, m->is_finish, m->out_len);
+            if (m->outindexbuf) json_str(m->outindexbuf, m->out_len > 0 ? (int)m->out_len : (int)strlen(m->outindexbuf)); else fprintf(stderr, "null");
             fprintf(stderr, ",\"outindexbuf_strlen\":%d", m->outindexbuf ? (int)strlen(m->outindexbuf) : -1);
             if (m->data_len > 0) fwrite(m->data, 1, (size_t)m->data_len, out);
         }

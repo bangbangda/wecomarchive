@@ -20,6 +20,13 @@ PHP extension for WeCom (WeChat Work) Chat Archive functionality.
 - PHP >= 8.0
 - Linux (x86_64 or ARM64)
 - OpenSSL >= 1.1.0
+- System CA certificates (`ca-certificates`) unless a custom `cert_path` is provided
+- **WeCom Chat Archive SDK v4 (`v4_20261022`)** — automatically downloaded during installation
+
+> **Upgrading from 1.x to 2.0.0 (Breaking SDK ABI Change):**
+> `wecomarchive` **2.0.0** upgrades to official WeCom SDK **v4 (`v4_20261022`)** (OpenSSL 3.5.9 + curl 8.23.0, new `cert_path` argument in `Init()`, and 64-bit lengths in `MediaData_t`).
+> While existing PHP code continues to work without changes (leaving `cert_path` empty uses system CA certificates), **SDK v4 is NOT ABI-compatible with SDK v3**. Do **not** mix `wecomarchive` 2.0.0 with an older v3 `libWeWorkFinanceSdk_C.so`.
+> When upgrading an existing server, `./configure` will attempt to detect and replace an older v3 `.so` automatically; if automatic download fails due to permissions or network restrictions, re-run `sudo ./scripts/download-sdk.sh` (or `sudo vendor/bin/download-sdk.sh` for PIE).
 
 ## Installation
 
@@ -101,6 +108,8 @@ chmod +x scripts/download-sdk.sh
 ```ini
 extension=wecomarchive.so
 wecomarchive.sdk_lib_path=/usr/local/lib/libWeWorkFinanceSdk_C.so
+; Optional: custom HTTPS CA certificate bundle path (empty uses system certificates)
+; wecomarchive.cert_path=/etc/ssl/certs/ca-certificates.crt
 ```
 
 ## Configuration
@@ -108,6 +117,7 @@ wecomarchive.sdk_lib_path=/usr/local/lib/libWeWorkFinanceSdk_C.so
 | INI Setting | Default | Description |
 |-------------|---------|-------------|
 | `wecomarchive.sdk_lib_path` | `/usr/local/lib/libWeWorkFinanceSdk_C.so` | Path to the WeCom SDK library |
+| `wecomarchive.cert_path` | `""` | Default HTTPS SSL CA certificate path passed to SDK v4 `Init()` (empty string uses system CA certificates) |
 
 ## Usage
 
@@ -243,7 +253,7 @@ are thrown only for real failures. `$partPath` is never deleted, but by then it 
 state you recorded, never from the file size. The method never renames the file: the caller decides where the
 finished file goes.
 
-The resume token is the SDK's own `outindexbuf`. For SDK v3_20250205 it is the text
+The resume token is the SDK's own `outindexbuf`. For SDK v4_20261022 it is the text
 `Range:bytes=<start>-<end>`, i.e. the HTTP byte range of the next chunk, which carries no session state and
 is therefore valid across processes and over time. The extension checks that `<start>` equals `offset` and
 refuses a mismatching pair with `WECOM_ERR_RESUME`; a token in any other form is passed to the SDK unchanged.
@@ -276,7 +286,7 @@ $response = $archive->getChatData(0, 100, [
 ]);
 ```
 
-### Custom SDK Library Path
+### Custom SDK Library Path & CA Certificate
 
 ```php
 <?php
@@ -284,6 +294,8 @@ $archive = new WeComArchive([
     'corpid' => 'your_corp_id',
     'secret' => 'your_secret',
     'lib_path' => '/custom/path/to/libWeWorkFinanceSdk_C.so',
+    // Optional (SDK v4): custom HTTPS CA bundle path; omit or pass '' to use system certificates
+    'cert_path' => '/etc/ssl/certs/ca-certificates.crt',
 ]);
 ```
 
@@ -303,6 +315,7 @@ public function __construct(array $options)
 - `private_key` (optional): A single RSA private key. Accepts either PEM content or a file path (auto-detected). Used by `decryptData()`
 - `private_keys` (optional): Multi-version key map `[publickey_ver => PEM-or-path]`. Used by `decryptChatItem()` for auto-selection
 - `lib_path` (optional): Custom path to SDK library
+- `cert_path` (optional): Custom HTTPS SSL CA certificate path passed to SDK v4 `Init()`. Omit or pass `null` to fall back to `wecomarchive.cert_path` INI (default `""`, which uses system CA certificates and automatically detects the distro's CA bundle on Debian/Ubuntu/Alpine/SUSE when RHEL's `/etc/pki/tls/certs/ca-bundle.crt` is absent); pass `''` explicitly to force system CA certificates even when the INI setting is set. Non-string values or embedded NUL bytes throw `WECOM_ERR_PARAM`; paths disallowed by `open_basedir` throw `WECOM_ERR_PATH`
 
 > Detection rule: a value is treated as raw PEM content if it spans multiple lines (PEM bodies always contain newlines, file paths do not) or starts with `-----BEGIN `. Single-line values without the PEM header are treated as a file path. This tolerates PEM exports that have leading metadata (e.g. `Bag Attributes` lines from `openssl pkcs12`). `private_key` and `private_keys` may both be set — the former acts as a fallback for `decryptChatItem()`.
 

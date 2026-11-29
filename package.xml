@@ -14,11 +14,11 @@
   <email>hi@qiyuankeji.cn</email>
   <active>yes</active>
  </lead>
- <date>2026-10-06</date>
- <time>09:00:00</time>
+ <date>2026-11-28</date>
+ <time>12:00:00</time>
  <version>
-  <release>1.4.0</release>
-  <api>1.4.0</api>
+  <release>2.0.0</release>
+  <api>2.0.0</api>
  </version>
  <stability>
   <release>stable</release>
@@ -26,6 +26,11 @@
  </stability>
  <license uri="http://www.php.net/license/3_01.txt">PHP License</license>
  <notes>
+  2.0.0:
+  - Upgrade to WeCom Chat Archive SDK v4 (v4_20261022; bundled OpenSSL 3.5.9 and curl 8.23.0)
+  - BREAKING ABI: Requires libWeWorkFinanceSdk_C.so v4 (Init() now takes 4th cert_path argument; MediaData_t out_len/data_len changed to uint64_t). Re-run download-sdk.sh when upgrading from 1.x / SDK v3.
+  - Add optional 'cert_path' constructor option and 'wecomarchive.cert_path' INI setting (empty string uses system CA certificates)
+  - scripts/download-sdk.sh: verify MD5 checksum against bundled md5.txt and fail fast on HTTP errors; config.m4 detects outdated v3 SDK on upgrade
   1.4.0:
   - saveMediaData()/getMediaData(): "max_seconds" wall-clock limit (WECOM_ERR_TIMEOUT, 20004)
   - New saveMediaDataPart(): resumable downloads across calls and processes (indexbuf/offset)

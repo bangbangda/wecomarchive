@@ -6,9 +6,9 @@
 
 set -e
 
-SDK_VERSION="v3_20250205"
-SDK_X86_URL="https://wwcdn.weixin.qq.com/node/wwcomm/sdk_x86_v3_20250205.tgz"
-SDK_ARM_URL="https://wwcdn.weixin.qq.com/node/wwcomm/sdk_arm_v3_20250205.tgz"
+SDK_VERSION="v4_20261022"
+SDK_X86_URL="https://wwcdn.weixin.qq.com/node/wwcomm/sdk_x86_v4_20261022.113b0111.tgz"
+SDK_ARM_URL="https://wwcdn.weixin.qq.com/node/wwcomm/sdk_arm_v4_20261022.4ce4e9d4.tgz"
 DEFAULT_INSTALL_PATH="/usr/local/lib"
 
 # Colors for output
@@ -52,7 +52,7 @@ check_os() {
     if [ "$os" != "Linux" ]; then
         print_error "This script only supports Linux. Detected: $os"
         print_info "For Windows, please download the SDK manually from:"
-        print_info "https://wwcdn.weixin.qq.com/node/wework/images/sdk_win_v3.zip"
+        print_info "https://wwcdn.weixin.qq.com/node/wwcomm/sdk_win_v4.c01a82f8.zip"
         exit 1
     fi
 }
@@ -78,7 +78,7 @@ download_sdk() {
 
     # Download
     if command -v curl &> /dev/null; then
-        curl -sL "$url" -o "$tmp_dir/sdk.tgz"
+        curl -fsSL "$url" -o "$tmp_dir/sdk.tgz"
     elif command -v wget &> /dev/null; then
         wget -q "$url" -O "$tmp_dir/sdk.tgz"
     else
@@ -97,6 +97,18 @@ download_sdk() {
     if [ -z "$so_file" ]; then
         print_error "Could not find libWeWorkFinanceSdk_C.so in the downloaded archive"
         exit 1
+    fi
+
+    # Verify MD5 checksum if md5.txt is bundled in the archive
+    local md5_file="$(dirname "$so_file")/md5.txt"
+    if [ -f "$md5_file" ] && command -v md5sum &> /dev/null; then
+        local expected_md5=$(tr -d '[:space:]' < "$md5_file")
+        local actual_md5=$(md5sum "$so_file" | awk '{print $1}')
+        if [ -n "$expected_md5" ] && [ "$actual_md5" != "$expected_md5" ]; then
+            print_error "MD5 mismatch for libWeWorkFinanceSdk_C.so (expected: $expected_md5, got: $actual_md5)"
+            exit 1
+        fi
+        print_info "MD5 checksum verified: $actual_md5"
     fi
 
     # Check if we need sudo

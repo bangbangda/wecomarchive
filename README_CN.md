@@ -18,6 +18,13 @@
 - PHP >= 8.0
 - Linux (x86_64 或 ARM64)
 - OpenSSL >= 1.1.0
+- 系统 CA 证书（如 `ca-certificates`），或通过 `cert_path` 指定自定义证书路径
+- **企业微信会话存档 SDK v4（`v4_20261022`）** — 安装时自动下载
+
+> **从 1.x 升级到 2.0.0 注意事项（SDK 底层 ABI 变更）：**
+> `wecomarchive` **2.0.0** 已升级至企业微信官方 SDK **v4（`v4_20261022`）**（内置 OpenSSL 3.5.9、curl 8.23.0，`Init` 新增第 4 个参数 `cert_path`，`MediaData_t` 长度字段升级为 `uint64_t`）。
+> PHP 层接口保持向后兼容（未传 `cert_path` 时默认使用系统证书），但 **SDK v4 与旧版 v3 的 C ABI 不兼容，切勿将 2.0.0 扩展与旧版 v3 `libWeWorkFinanceSdk_C.so` 混用**。
+> 原地升级时 `./configure` 会自动检测旧版 v3 `.so` 并尝试更新；若因权限或网络原因未能自动更新，请手动重新执行 `sudo ./scripts/download-sdk.sh`（PIE 安装请执行 `sudo vendor/bin/download-sdk.sh`）。
 
 ## 安装
 
@@ -99,6 +106,8 @@ chmod +x scripts/download-sdk.sh
 ```ini
 extension=wecomarchive.so
 wecomarchive.sdk_lib_path=/usr/local/lib/libWeWorkFinanceSdk_C.so
+; 可选：自定义 HTTPS CA 证书路径（留空则使用系统默认证书）
+; wecomarchive.cert_path=/etc/ssl/certs/ca-certificates.crt
 ```
 
 ## 配置
@@ -106,6 +115,7 @@ wecomarchive.sdk_lib_path=/usr/local/lib/libWeWorkFinanceSdk_C.so
 | INI 配置项 | 默认值 | 说明 |
 |-------------|---------|-------------|
 | `wecomarchive.sdk_lib_path` | `/usr/local/lib/libWeWorkFinanceSdk_C.so` | 企业微信 SDK 库路径 |
+| `wecomarchive.cert_path` | `""` | 传给 SDK v4 `Init()` 的默认 HTTPS SSL 证书路径（空字符串表示使用系统证书） |
 
 ## 使用方法
 
@@ -226,7 +236,7 @@ if ($result['finished']) {
 出错时不会删除 `$partPath`，但它可能已经被清空（`offset` 为 0）或截断到 `offset`，之后还可能写入了一部分数据，
 所以续传一律以上次记录的状态为准，不要以文件大小为准。方法不会 rename 文件，下载完成后放到哪里由调用方决定。
 
-续传令牌就是 SDK 自己的 `outindexbuf`。SDK v3_20250205 的令牌是文本 `Range:bytes=<start>-<end>`，
+续传令牌就是 SDK 自己的 `outindexbuf`。SDK v4_20261022 的令牌是文本 `Range:bytes=<start>-<end>`，
 即下一片的 HTTP 字节范围，不含任何会话状态，所以跨进程、跨时间都有效。扩展会检查 `<start>` 是否等于
 `offset`，不一致时以 `WECOM_ERR_RESUME` 拒绝；其他形式的令牌原样传给 SDK。
 
@@ -257,7 +267,7 @@ $response = $archive->getChatData(0, 100, [
 ]);
 ```
 
-### 自定义 SDK 库路径
+### 自定义 SDK 库路径与 SSL 证书
 
 ```php
 <?php
@@ -265,6 +275,8 @@ $archive = new WeComArchive([
     'corpid' => 'your_corp_id',
     'secret' => 'your_secret',
     'lib_path' => '/custom/path/to/libWeWorkFinanceSdk_C.so',
+    // 可选（SDK v4）：自定义 HTTPS CA 证书路径；不传或传 '' 默认使用系统证书
+    'cert_path' => '/etc/ssl/certs/ca-certificates.crt',
 ]);
 ```
 
@@ -284,6 +296,7 @@ public function __construct(array $options)
 - `private_key`（可选）：单个 RSA 私钥，可传 PEM 内容字符串或 PEM 文件路径（自动识别）。`decryptData` 使用此私钥
 - `private_keys`（可选）：多版本私钥映射 `[publickey_ver => PEM 字符串或文件路径]`。`decryptChatItem` 按版本号自动选择
 - `lib_path`（可选）：SDK 库的自定义路径
+- `cert_path`（可选）：传给 SDK v4 `Init()` 的自定义 HTTPS SSL 证书绝对路径。省略或传 `null` 时回退到 INI `wecomarchive.cert_path`（默认 `""`，使用系统证书；若 RHEL 默认路径 `/etc/pki/tls/certs/ca-bundle.crt` 不存在，会自动探测 Debian/Ubuntu/Alpine/SUSE 等发行版的系统 CA 证书路径）；显式传 `''` 可覆盖 INI 强制使用系统证书。非字符串或含 NUL 字节抛 `WECOM_ERR_PARAM`，受 `open_basedir` 限制抛 `WECOM_ERR_PATH`
 
 > 说明：值若为多行内容（PEM 内容总是包含换行，文件路径则不含）或以 `-----BEGIN ` 开头，视为 PEM 内容；否则视为文件路径。这样能兼容带前导元数据的 PEM（例如 `openssl pkcs12` 导出时附带的 `Bag Attributes` 段）。`private_key` 与 `private_keys` 可同时设置，前者作为 `decryptChatItem` 的兜底。
 

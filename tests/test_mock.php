@@ -434,7 +434,7 @@ $archive->saveMediaData($argv[2], $argv[3]);
 echo "finished";
 PHP;
 $cmd = escapeshellarg(PHP_BINARY) . ' -d max_execution_time=1 -r ' . escapeshellarg($child) . ' '
-    . escapeshellarg($mockLib) . ' ' . escapeshellarg(spec($src, ['chunk' => 64])) . ' ' . escapeshellarg($target) . ' 2>&1';
+    . escapeshellarg($mockLib) . ' ' . escapeshellarg(spec($src, ['chunk' => 16])) . ' ' . escapeshellarg($target) . ' 2>&1';
 $output = (string)shell_exec($cmd);
 test(
     "max_execution_time aborts the download and removes the temporary file",

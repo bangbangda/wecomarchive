@@ -40,8 +40,8 @@ test(
 
 $version = WeComArchive::getSdkVersion();
 test(
-    "SDK version format valid",
-    preg_match('/^v\d+_\d+$/', $version) === 1,
+    "SDK version is v4_20261022",
+    $version === 'v4_20261022' && preg_match('/^v\d+_\d+$/', $version) === 1,
     "Got: {$version}"
 );
 
@@ -111,12 +111,18 @@ try {
     );
 }
 
-// Test 9: INI setting exists
+// Test 9: INI settings exist
 $ini = ini_get('wecomarchive.sdk_lib_path');
 test(
     "INI setting wecomarchive.sdk_lib_path exists",
     $ini !== false && strlen($ini) > 0,
     "Got: " . var_export($ini, true)
+);
+$certIni = ini_get('wecomarchive.cert_path');
+test(
+    "INI setting wecomarchive.cert_path exists",
+    $certIni === '',
+    "Got: " . var_export($certIni, true)
 );
 
 // Test 10: private_keys validation — wrong type
@@ -181,10 +187,48 @@ try {
 
 // Test 14: extension version
 test(
-    "Extension version is 1.4.0",
-    phpversion('wecomarchive') === '1.4.0',
+    "Extension version is 2.0.0",
+    phpversion('wecomarchive') === '2.0.0',
     "Got: " . var_export(phpversion('wecomarchive'), true)
 );
+
+// Test 14b: cert_path option validation & real v4 SDK Init() acceptance
+foreach ([123, true, [], new stdClass()] as $badCert) {
+    $e = catch_exception(function () use ($badCert) {
+        new WeComArchive(['corpid' => 'fake_corpid', 'secret' => 'fake_secret', 'cert_path' => $badCert]);
+    });
+    test(
+        "Constructor rejects non-string cert_path (" . gettype($badCert) . ") with WECOM_ERR_PARAM",
+        $e && $e->getCode() === WECOM_ERR_PARAM && strpos($e->getMessage(), 'cert_path') !== false,
+        describe_exception($e)
+    );
+}
+
+$e = catch_exception(function () {
+    new WeComArchive(['corpid' => 'fake_corpid', 'secret' => 'fake_secret', 'cert_path' => "/etc/ssl\0.crt"]);
+});
+test(
+    "Constructor rejects cert_path with NUL byte with WECOM_ERR_PARAM",
+    $e && $e->getCode() === WECOM_ERR_PARAM && strpos($e->getMessage(), 'cert_path') !== false,
+    describe_exception($e)
+);
+
+foreach (['empty string' => '', 'null' => null] as $label => $certVal) {
+    $e = catch_exception(function () use ($certVal) {
+        new WeComArchive(['corpid' => 'fake_corpid', 'secret' => 'fake_secret', 'cert_path' => $certVal]);
+    });
+    test("Constructor accepts cert_path {$label} (uses system certs)", $e === null, describe_exception($e));
+}
+
+$sysCa = '/etc/ssl/certs/ca-certificates.crt';
+if (is_file($sysCa)) {
+    $e = catch_exception(function () use ($sysCa) {
+        new WeComArchive(['corpid' => 'fake_corpid', 'secret' => 'fake_secret', 'cert_path' => $sysCa]);
+    });
+    test("Constructor accepts explicit system CA cert_path", $e === null, describe_exception($e));
+} else {
+    skip("Constructor accepts explicit system CA cert_path", "{$sysCa} not found");
+}
 
 // Test 15: saveMediaData() signature
 $method = new ReflectionMethod('WeComArchive', 'saveMediaData');

@@ -1,5 +1,26 @@
 # Changelog
 
+## 2.0.0 — 2026-11-28
+
+### Changed
+- **Upgraded to WeCom Chat Archive SDK v4 (`v4_20261022`)**:
+  - Updated x86_64 (`sdk_x86_v4_20261022.113b0111.tgz`) and ARM64 (`sdk_arm_v4_20261022.4ce4e9d4.tgz`) download URLs.
+  - Bundles OpenSSL 3.5.9 and curl 8.23.0 inside `libWeWorkFinanceSdk_C.so` (statically linked, clean symbol visibility).
+  - Updated `Init()` FFI signature to the v4 4-argument form `Init(sdk, corpid, secret, cert_path)`. When no custom `cert_path` is configured, automatically detects the distro's system CA bundle (e.g. `/etc/ssl/certs/ca-certificates.crt` on Debian/Ubuntu/Alpine when RHEL's default `/etc/pki/tls/certs/ca-bundle.crt` is absent) so HTTPS verification works out of the box across Linux distributions.
+  - Updated `MediaData_t` struct layout (`out_len` and `data_len` changed from `int` to `uint64_t` to match v4 `WeWorkFinanceSdk_C.h`), and added a runtime `MediaData_t` ABI check via `IsMediaDataFinish()` in `load_sdk_library()` so loading an outdated v3 `.so` fails cleanly with `WECOM_ERR_SYSTEM` instead of invoking a mismatched ABI.
+- `scripts/download-sdk.sh` now uses `curl -fsSL` to fail fast on HTTP errors and verifies the extracted `libWeWorkFinanceSdk_C.so` against the archive's `md5.txt` when `md5sum` is available.
+- `config.m4` detects an existing v3 `libWeWorkFinanceSdk_C.so` (`OpenSSL 3.0.`) and attempts to automatically upgrade it to v4 via `scripts/download-sdk.sh`.
+
+### Added
+- Optional `'cert_path'` constructor option in `WeComArchive::__construct()` to pass a custom HTTPS CA certificate bundle path to SDK v4 `Init()` (empty string or omitted uses system CA certificates; validates string type, rejects NUL bytes with `WECOM_ERR_PARAM`, respects `open_basedir` with `WECOM_ERR_PATH`, and supports PHP references).
+- Optional `wecomarchive.cert_path` INI entry (`PHP_INI_SYSTEM`, default `""`). Precedence: explicit constructor `'cert_path'` (including `''` to force system certificates) > `wecomarchive.cert_path` INI > `""`.
+- New installation and `cert_path` test coverage (`tests/test_install.sh`, `tests/phpt/init_cert_path.phpt`, and v4 ABI updates in `tests/mock-sdk/mock_sdk.c`).
+
+### Upgrade notes (from 1.x to 2.0.0)
+- **SDK v4 is required (breaking C ABI)**: Although the PHP API is backwards-compatible, `wecomarchive` 2.0.0 **cannot** be used with an older v3 `libWeWorkFinanceSdk_C.so` (`MediaData_t` layout and `Init()` arity changed in SDK v4).
+- When upgrading an existing installation from `1.x`, ensure `libWeWorkFinanceSdk_C.so` is replaced with v4 (e.g. run `sudo ./scripts/download-sdk.sh` or `sudo vendor/bin/download-sdk.sh`).
+- Ensure system CA certificates (e.g. `ca-certificates` package) are installed on your host/container when leaving `cert_path` empty.
+
 ## 1.4.0 — 2026-10-06
 
 ### Added

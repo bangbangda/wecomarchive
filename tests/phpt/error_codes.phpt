@@ -55,7 +55,7 @@ if ($argv[4] === 'part') { $archive->saveMediaDataPart($argv[2], $argv[3]); } el
 echo "finished";
 PHP;
 $run = function (string $mode, string $path) use ($child, $src) {
-    $cmd = mock_php_cmd() . ' -d max_execution_time=1 -r ' . escapeshellarg($child) . ' ' . escapeshellarg(mock_lib()) . ' ' . escapeshellarg(mock_spec($src, ['chunk' => 64]))
+    $cmd = mock_php_cmd() . ' -d max_execution_time=1 -r ' . escapeshellarg($child) . ' ' . escapeshellarg(mock_lib()) . ' ' . escapeshellarg(mock_spec($src, ['chunk' => 16]))
         . ' ' . escapeshellarg($path) . ' ' . $mode . ' 2>&1';
     return (string)shell_exec($cmd);
 };
@@ -70,7 +70,7 @@ $output = $run('part', $part);
 check('max_execution_time stops saveMediaDataPart() with the engine fatal error',
     stripos($output, 'maximum execution time') !== false && strpos($output, 'finished') === false, trim($output));
 clearstatcache();
-check('saveMediaDataPart() keeps the bytes written so far', is_file($part) && filesize($part) > 0 && filesize($part) % 64 === 0, (string)@filesize($part));
+check('saveMediaDataPart() keeps the bytes written so far', is_file($part) && filesize($part) > 0 && filesize($part) % 16 === 0, (string)@filesize($part));
 ?>
 --EXPECT--
 ok - WECOM_ERR_TIMEOUT === 20004

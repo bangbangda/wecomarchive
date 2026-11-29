@@ -18,6 +18,7 @@ RUN if grep -q '^11\.' /etc/debian_version; then \
     libssl-dev \
     pkg-config \
     curl \
+    ca-certificates \
     $( [ "$WITH_VALGRIND" = "1" ] && echo valgrind ) \
     && rm -rf /var/lib/apt/lists/*
 
@@ -48,6 +49,7 @@ RUN php -m | grep wecomarchive
 # Tests, plus the mock SDK and the I/O fault-injection shim used by tests/test_mock.php
 COPY tests ./tests/
 RUN gcc -shared -fPIC -O2 -Wall -o /usr/local/lib/libMockWeComSdk.so tests/mock-sdk/mock_sdk.c \
+    && gcc -shared -fPIC -O2 -Wall -DMOCK_SDK_V3_ABI -o /usr/local/lib/libMockWeComSdkV3.so tests/mock-sdk/mock_sdk.c \
     && gcc -shared -fPIC -O2 -Wall -o /usr/local/lib/libFailIo.so tests/mock-sdk/fail_io.c -ldl
 
 # Run tests by default

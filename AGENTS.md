@@ -4,7 +4,7 @@ Guidance for AI coding agents working in the `wecomarchive` repository.
 
 ## Project Overview
 
-`wecomarchive` is a PHP C extension wrapping the official WeCom (WeChat Work) Chat Archive C SDK (`libWeWorkFinanceSdk_C.so`, currently `v3_20250205`). It exposes the `WeComArchive` PHP class for fetching chat archive records, decrypting messages with single or versioned RSA private keys (OpenSSL), and downloading media files (in-memory, streaming to disk, or resumable across processes).
+`wecomarchive` is a PHP C extension wrapping the official WeCom (WeChat Work) Chat Archive C SDK (`libWeWorkFinanceSdk_C.so`, currently `v4_20261022`). It exposes the `WeComArchive` PHP class for fetching chat archive records, decrypting messages with single or versioned RSA private keys (OpenSSL), and downloading media files (in-memory, streaming to disk, or resumable across processes).
 
 - **Runtime targets**: Linux (`x86_64`, `arm64`), PHP >= 8.0 (NTS and ZTS), OpenSSL >= 1.1.0.
 - **Distribution**: PIE (`bangbangda/wecomarchive`, `composer.json` with `"type": "php-ext"`) and PECL (`package.xml`).
@@ -12,7 +12,7 @@ Guidance for AI coding agents working in the `wecomarchive` repository.
 
 ## Repository Layout
 
-- `wecomarchive.c`, `php_wecomarchive.h` — Entire extension implementation: `WeComArchive` class, `dlopen` SDK loader, OpenSSL RSA decryption, chunked/streaming/resumable media downloads, INI entry (`wecomarchive.sdk_lib_path`), and `WECOM_ERR_*` constants.
+- `wecomarchive.c`, `php_wecomarchive.h` — Entire extension implementation: `WeComArchive` class, `dlopen` SDK loader, OpenSSL RSA decryption, chunked/streaming/resumable media downloads, INI entries (`wecomarchive.sdk_lib_path`, `wecomarchive.cert_path`), and `WECOM_ERR_*` constants.
 - `config.m4` — Autoconf build script (`--enable-wecomarchive`, `--with-wecomarchive-sdk-path=DIR`); checks `libdl` and `openssl >= 1.1.0` and triggers `scripts/download-sdk.sh` if the SDK is missing.
 - `scripts/download-sdk.sh` — Downloads official `libWeWorkFinanceSdk_C.so` for Linux `x86_64` or `arm64`.
 - `composer.json`, `package.xml` — PIE and PECL package metadata.
@@ -62,6 +62,7 @@ sudo make install
 ## Architecture & Critical Invariants
 
 - **Single `dlopen` per process**: `sdk_handle` and SDK function pointers are process-wide statics in `wecomarchive.c`, loaded on first `WeComArchive::__construct()` and unloaded in `PHP_MSHUTDOWN`. Once loaded, another `lib_path` cannot replace the library in the same PHP process. Keep real-SDK tests and mock-SDK tests in separate processes.
+- **SDK v4 ABI invariants**: `Init(sdk, corpid, secret, cert_path)` takes 4 arguments and constructs `std::string(cert_path)` without a `NULL` check — ALWAYS pass `""` (never `NULL`) when no custom certificate path is configured. `MediaData_t` uses `uint64_t` for `out_len` and `data_len` (`is_finish` at offset 32 on 64-bit Linux); `load_sdk_library()` probes `IsMediaDataFinish()` at load time to reject outdated v3 `.so` binaries before `Init()`. Keep `wecomarchive.c`, `tests/mock-sdk/mock_sdk.c`, and `tests/indexbuf-probe.c` aligned.
 - **PHP 8.0–8.4+ and NTS/ZTS compatibility**:
   - Guard version-specific PHP internals with `PHP_VERSION_ID` (e.g. `>= 80100` for `php_stream_sync`, `>= 80200` for `ext/random/php_random.h` and `zend_atomic_bool_load_ex(&EG(timed_out))`).
   - Access module globals via `WECOMARCHIVE_G(...)` and keep `ZEND_TSRMLS_CACHE_*` intact for ZTS.
